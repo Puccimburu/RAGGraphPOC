@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Contract GraphRAG - Document Relationship Analyzer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+    <style>
+        html, body {
+            height: 100%;
+            margin: 0;
+            overflow: hidden;
+        }
+        .upload-area {
+            border: 2px dashed #cbd5e1;
+            transition: all 0.3s;
+        }
+        .upload-area:hover {
+            border-color: #3b82f6;
+            background: #eff6ff;
+        }
+        .main-container {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            grid-template-rows: auto auto 1fr auto;
+            gap: 1rem;
+            height: 100vh;
+            padding: 1rem;
+            overflow: hidden;
+        }
+        .header { grid-column: 1 / -1; }
+        .stats { grid-column: 1 / -1; }
+        .left-panel {
+            grid-column: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+        .right-panel {
+            grid-column: 2;
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+        .graph-container {
+            flex: 1;
+            min-height: 1000px;
+            display: flex;
+            flex-direction: column;
+        }
+        #graph {
+            width: 100%;
+            height: 600px !important;
+            min-height: 400px;
+            border: 2px solid #e5e7eb;
+            border-radius: 8px;
+            background: #fafafa;
+        }
+        .relationships-container {
+            flex: 1;
+            min-height: 0;
+            overflow: hidden;
+        }
+        .table-scroll {
+            height: 100%;
+            overflow-y: auto;
+        }
+        /* Hamburger Menu Styles */
+        .hamburger {
+            cursor: pointer;
+            padding: 0.5rem;
+            border-radius: 0.25rem;
+            transition: background 0.3s;
+        }
+        .hamburger:hover {
+            background: #f3f4f6;
+        }
+        .menu-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.5);
+            z-index: 40;
+            display: none;
+        }
+        .menu-overlay.active {
+            display: block;
+        }
+        .sidebar-menu {
+            position: fixed;
+            top: 0;
+            left: -300px;
+            width: 300px;
+            height: 100%;
+            background: white;
+            box-shadow: 2px 0 10px rgba(0, 0, 0, 0.1);
+            z-index: 50;
+            transition: left 0.3s ease;
+            overflow-y: auto;
+        }
+        .sidebar-menu.active {
+            left: 0;
+        }
+    </style>
+</head>
+<body class="bg-gray-50">
+    <!-- Menu Overlay -->
+    <div class="menu-overlay" id="menuOverlay"></div>
+
+    <!-- Sidebar Menu -->
+    <div class="sidebar-menu" id="sidebarMenu">
+        <div class="p-4 border-b flex justify-between items-center">
+            <h2 class="text-lg font-bold">Actions</h2>
+            <button id="closeMenu" class="text-gray-500 hover:text-gray-700">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                </svg>
+            </button>
+        </div>
+        <div class="p-4">
+            <div class="flex flex-col gap-3">
+                <button id="uploadBtnMenu" class="bg-green-600 hover:bg-green-700 text-white font-semibold py-3 px-4 rounded text-sm transition">
+                     Upload Documents
+                </button>
+                <button id="detectBtnMenu" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 px-4 rounded text-sm transition">
+                     Detect Relationships
+                </button>
+                <button id="refreshBtnMenu" class="bg-gray-600 hover:bg-gray-700 text-white font-semibold py-3 px-4 rounded text-sm transition">
+                     Refresh Graph
+                </button>
+                <button id="resetBtnMenu" class="bg-red-600 hover:bg-red-700 text-white font-semibold py-3 px-4 rounded text-sm transition">
+                     Reset Database
+                </button>
+            </div>
+            <input type="file" id="fileInput" multiple accept=".pdf" class="hidden">
+            <div id="uploadProgress" class="mt-3 hidden">
+                <div class="bg-blue-50 border border-blue-200 rounded p-3">
+                    <div class="text-xs text-blue-700 mb-1">Uploading...</div>
+                    <div class="w-full bg-blue-200 rounded-full h-1.5">
+                        <div id="progressBar" class="bg-blue-600 h-1.5 rounded-full transition-all" style="width: 0%"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="main-container">
+        <!-- Header -->
+        <div class="header bg-white p-4 rounded-lg shadow flex justify-between items-center">
+            <div>
+                <h1 class="text-2xl font-bold text-gray-900">Contract GraphRAG</h1>
+                <p class="text-sm text-gray-600">AI-Powered Document Relationship Analysis</p>
+            </div>
+            <button id="hamburger" class="hamburger">
+                <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path>
+                </svg>
+            </button>
+        </div>
+
+        <!-- Stats Dashboard -->
+        <div class="stats grid grid-cols-3 gap-4">
+            <div class="bg-white p-6 rounded-lg shadow">
+                <div class="text-sm text-gray-500 mb-1">Documents</div>
+                <div class="text-3xl font-bold text-blue-600" id="docCount">0</div>
+            </div>
+            <div class="bg-white p-6 rounded-lg shadow">
+                <div class="text-sm text-gray-500 mb-1">Relationships</div>
+                <div class="text-3xl font-bold text-green-600" id="relCount">0</div>
+            </div>
+            <div class="bg-white p-6 rounded-lg shadow">
+                <div class="text-sm text-gray-500 mb-1">Status</div>
+                <div class="text-xl font-semibold text-gray-700" id="status">Ready</div>
+            </div>
+        </div>
+
+        <!-- Left Panel -->
+        <div class="left-panel">
+            <!-- Documents List -->
+            <div class="bg-white p-4 rounded-lg shadow" style="height: 700px; display: flex; flex-direction: column;">
+                <h2 class="text-lg font-bold mb-3">Documents</h2>
+                <div id="documentsList" class="space-y-2 overflow-y-auto flex-1">
+                    <p class="text-gray-500">No documents uploaded yet</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right Panel -->
+        <div class="right-panel">
+            <!-- Graph Visualization -->
+            <div class="bg-white p-4 rounded-lg shadow graph-container">
+                <div class="flex justify-between items-center mb-2">
+                    <h2 class="text-lg font-bold">Relationship Graph</h2>
+                    <div class="flex gap-1">
+                        <button id="filterAll" class="bg-blue-600 text-white px-2 py-1 rounded text-xs font-semibold">All</button>
+                        <button id="filterExplicit" class="bg-gray-200 text-gray-700 px-2 py-1 rounded text-xs hover:bg-gray-300">Explicit</button>
+                        <button id="filterEntity" class="bg-gray-200 text-gray-700 px-2 py-1 rounded text-xs hover:bg-gray-300">Entity</button>
+                        <button id="filterFinancial" class="bg-gray-200 text-gray-700 px-2 py-1 rounded text-xs hover:bg-gray-300">Financial</button>
+                        <button id="filterTemporal" class="bg-gray-200 text-gray-700 px-2 py-1 rounded text-xs hover:bg-gray-300">Temporal</button>
+                        <button id="filterContextual" class="bg-gray-200 text-gray-700 px-2 py-1 rounded text-xs hover:bg-gray-300">Contextual</button>
+                    </div>
+                </div>
+                <div id="graph"></div>
+            </div>
+
+            <!-- Relationships Table -->
+            <div class="bg-white p-4 rounded-lg shadow relationships-container">
+                <h2 class="text-lg font-bold mb-3">Relationships</h2>
+                <div class="table-scroll">
+                <table class="min-w-full divide-y divide-gray-200" id="relationshipsTable">
+                    <thead class="bg-gray-50 sticky top-0">
+                        <tr>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Source Doc</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Target Doc</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Relationship</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Category</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Evidence</th>
+                            <th class="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Confidence</th>
+                        </tr>
+                    </thead>
+                    <tbody class="bg-white divide-y divide-gray-200" id="relationshipsList">
+                        <tr>
+                            <td colspan="6" class="px-4 py-4 text-center text-gray-500">No relationships detected yet</td>
+                        </tr>
+                    </tbody>
+                </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = 'http://localhost:8001';
+        let network = null;
+        let currentGraphData = null;
+        let currentFilter = 'all';
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', () => {
+            setupUpload();
+            setupButtons();
+            setupFilters();
+            setupHamburgerMenu();
+            loadData();
+        });
+
+        // Upload Setup
+        function setupUpload() {
+            const uploadBtnMenu = document.getElementById('uploadBtnMenu');
+            const fileInput = document.getElementById('fileInput');
+
+            // Click upload button to open file picker
+            uploadBtnMenu.addEventListener('click', () => fileInput.click());
+
+            // Handle file selection
+            fileInput.addEventListener('change', async (e) => {
+                const files = Array.from(e.target.files);
+                await uploadFiles(files);
+                e.target.value = ''; // Reset input
+            });
+        }
+
+        // Setup Hamburger Menu
+        function setupHamburgerMenu() {
+            const hamburger = document.getElementById('hamburger');
+            const sidebarMenu = document.getElementById('sidebarMenu');
+            const menuOverlay = document.getElementById('menuOverlay');
+            const closeMenu = document.getElementById('closeMenu');
+
+            // Open menu
+            hamburger.addEventListener('click', () => {
+                sidebarMenu.classList.add('active');
+                menuOverlay.classList.add('active');
+            });
+
+            // Close menu
+            const closeMenuHandler = () => {
+                sidebarMenu.classList.remove('active');
+                menuOverlay.classList.remove('active');
+            };
+
+            closeMenu.addEventListener('click', closeMenuHandler);
+            menuOverlay.addEventListener('click', closeMenuHandler);
+
+            // Menu button actions
+            document.getElementById('detectBtnMenu').addEventListener('click', () => {
+                closeMenuHandler();
+                detectRelationships();
+            });
+            document.getElementById('refreshBtnMenu').addEventListener('click', () => {
+                closeMenuHandler();
+                loadData();
+            });
+            document.getElementById('resetBtnMenu').addEventListener('click', () => {
+                closeMenuHandler();
+                resetDatabase();
+            });
+        }
+
+        // Upload Files
+        async function uploadFiles(files) {
+            if (files.length === 0) return;
+
+            const progressDiv = document.getElementById('uploadProgress');
+            const progressBar = document.getElementById('progressBar');
+            progressDiv.classList.remove('hidden');
+
+            for (let i = 0; i < files.length; i++) {
+                const file = files[i];
+                const formData = new FormData();
+                formData.append('file', file);
+
+                try {
+                    updateStatus(`Uploading ${file.name}...`);
+
+                    // Create abort controller with 120 second timeout
+                    const controller = new AbortController();
+                    const timeoutId = setTimeout(() => controller.abort(), 120000);
+
+                    const response = await fetch(`${API_URL}/upload`, {
+                        method: 'POST',
+                        body: formData,
+                        signal: controller.signal
+                    });
+
+                    clearTimeout(timeoutId);
+
+                    if (response.ok) {
+                        const data = await response.json();
+                        console.log('Uploaded:', data);
+                    } else {
+                        throw new Error(`Upload failed with status ${response.status}`);
+                    }
+                } catch (error) {
+                    if (error.name === 'AbortError') {
+                        console.log(`Upload of ${file.name} timed out, but may still be processing...`);
+                        // Don't show error - file is likely still being processed
+                    } else {
+                        console.error('Upload error:', error);
+                        alert(`Failed to upload ${file.name}: ${error.message}`);
+                    }
+                }
+
+                progressBar.style.width = `${((i + 1) / files.length) * 100}%`;
+            }
+
+            progressDiv.classList.add('hidden');
+            progressBar.style.width = '0%';
+            updateStatus('Ready');
+            await loadData();
+        }
+
+        // Setup Buttons - No longer needed, handled by hamburger menu
+        function setupButtons() {
+            // Buttons moved to hamburger menu
+        }
+
+        // Setup Filter Buttons
+        function setupFilters() {
+            const filters = ['All', 'Explicit', 'Entity', 'Financial', 'Temporal', 'Contextual'];
+
+            filters.forEach(filter => {
+                const btn = document.getElementById(`filter${filter}`);
+                if (btn) {
+                    btn.addEventListener('click', () => {
+                        currentFilter = filter.toLowerCase();
+                        updateFilterButtons(filter);
+                        if (currentGraphData) {
+                            renderGraph(currentGraphData);
+                        }
+                    });
+                }
+            });
+        }
+
+        // Update Filter Button Styles
+        function updateFilterButtons(activeFilter) {
+            const filters = ['All', 'Explicit', 'Entity', 'Financial', 'Temporal', 'Contextual'];
+
+            filters.forEach(filter => {
+                const btn = document.getElementById(`filter${filter}`);
+                if (btn) {
+                    if (filter === activeFilter) {
+                        btn.className = 'bg-blue-600 text-white px-4 py-2 rounded text-sm font-semibold';
+                    } else {
+                        btn.className = 'bg-gray-200 text-gray-700 px-4 py-2 rounded text-sm hover:bg-gray-300';
+                    }
+                }
+            });
+        }
+
+        // Detect Relationships
+        async function detectRelationships() {
+            updateStatus('Detecting relationships...');
+            try {
+                const response = await fetch(`${API_URL}/detect-relationships`, {
+                    method: 'POST'
+                });
+                const data = await response.json();
+                console.log('Relationships:', data);
+                updateStatus('Ready');
+                await loadData();
+            } catch (error) {
+                console.error('Error:', error);
+                updateStatus('Error');
+            }
+        }
+
+        // Reset Database
+        async function resetDatabase() {
+            if (!confirm('Are you sure you want to reset the database?')) return;
+
+            updateStatus('Resetting database...');
+            try {
+                await fetch(`${API_URL}/reset`, { method: 'DELETE' });
+                updateStatus('Ready');
+                await loadData();
+            } catch (error) {
+                console.error('Error:', error);
+            }
+        }
+
+        // Load Data
+        async function loadData() {
+            await Promise.all([
+                loadDocuments(),
+                loadRelationships(),
+                loadGraph()
+            ]);
+        }
+
+        // Load Documents
+        async function loadDocuments() {
+            try {
+                const response = await fetch(`${API_URL}/documents`);
+                const data = await response.json();
+
+                document.getElementById('docCount').textContent = data.count;
+
+                const list = document.getElementById('documentsList');
+                if (data.count === 0) {
+                    list.innerHTML = '<p class="text-gray-500">No documents uploaded yet</p>';
+                } else {
+                    list.innerHTML = data.documents.map(doc => `
+                        <div class="border border-gray-200 rounded-lg p-4 hover:shadow-md transition">
+                            <div class="flex justify-between items-start">
+                                <div>
+                                    <h3 class="font-semibold text-lg">${doc.doc_id}</h3>
+                                    <p class="text-sm text-gray-600">${doc.filename}</p>
+                                </div>
+                                <span class="bg-blue-100 text-blue-800 text-xs px-2 py-1 rounded">${doc.entities?.document_type || 'Unknown'}</span>
+                            </div>
+                            <div class="mt-3 text-sm text-gray-600">
+                                <div><strong>Pages:</strong> ${doc.page_count}</div>
+                                ${doc.entities?.parties?.length > 0 ? `<div><strong>Parties:</strong> ${doc.entities.parties.join(', ')}</div>` : ''}
+                                ${doc.entities?.dates?.length > 0 ? `<div><strong>Dates:</strong> ${doc.entities.dates.join(', ')}</div>` : ''}
+                            </div>
+                        </div>
+                    `).join('');
+                }
+            } catch (error) {
+                console.error('Error loading documents:', error);
+            }
+        }
+
+        // Load Relationships
+        async function loadRelationships() {
+            try {
+                const response = await fetch(`${API_URL}/relationships`);
+                const data = await response.json();
+
+                document.getElementById('relCount').textContent = data.count;
+
+                const tbody = document.getElementById('relationshipsList');
+                if (data.count === 0) {
+                    tbody.innerHTML = '<tr><td colspan="6" class="px-4 py-4 text-center text-gray-500">No relationships detected yet</td></tr>';
+                } else {
+                    tbody.innerHTML = data.relationships.map(rel => {
+                        const categoryColor = getCategoryBadgeColor(rel.category);
+                        const sourceShort = rel.source.length > 30 ? rel.source.substring(0, 30) + '...' : rel.source;
+                        const targetShort = rel.target.length > 30 ? rel.target.substring(0, 30) + '...' : rel.target;
+
+                        return `
+                            <tr class="hover:bg-gray-50">
+                                <td class="px-4 py-4 text-sm font-medium text-gray-900" title="${rel.source}">
+                                    <div class="max-w-xs truncate">${sourceShort}</div>
+                                </td>
+                                <td class="px-4 py-4 text-sm font-medium text-gray-900" title="${rel.target}">
+                                    <div class="max-w-xs truncate">${targetShort}</div>
+                                </td>
+                                <td class="px-4 py-4 whitespace-nowrap">
+                                    <span class="px-2 py-1 inline-flex text-xs leading-5 font-semibold rounded-full bg-blue-100 text-blue-800">
+                                        ${rel.type}
+                                    </span>
+                                </td>
+                                <td class="px-4 py-4 whitespace-nowrap">
+                                    <span class="px-2 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${categoryColor}">
+                                        ${rel.category}
+                                    </span>
+                                </td>
+                                <td class="px-4 py-4 text-sm text-gray-500" style="max-width: 300px;">
+                                    <div class="truncate" title="${rel.evidence}">${rel.evidence}</div>
+                                </td>
+                                <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-500">
+                                    <div class="flex items-center">
+                                        <div class="w-16 bg-gray-200 rounded-full h-2 mr-2">
+                                            <div class="bg-green-600 h-2 rounded-full" style="width: ${rel.confidence}%"></div>
+                                        </div>
+                                        <span class="text-xs font-medium">${rel.confidence}%</span>
+                                    </div>
+                                </td>
+                            </tr>
+                        `;
+                    }).join('');
+                }
+            } catch (error) {
+                console.error('Error loading relationships:', error);
+            }
+        }
+
+        // Load Graph
+        async function loadGraph() {
+            try {
+                const response = await fetch(`${API_URL}/graph`);
+                const data = await response.json();
+
+                currentGraphData = data; // Store for filtering
+                renderGraph(data);
+            } catch (error) {
+                console.error('Error loading graph:', error);
+            }
+        }
+
+        // Render Graph
+        function renderGraph(data) {
+            const container = document.getElementById('graph');
+
+            // Filter edges based on current filter
+            let filteredEdges = data.edges;
+            if (currentFilter !== 'all') {
+                filteredEdges = data.edges.filter(edge => edge.category === currentFilter);
+            }
+
+            // Get nodes that are involved in filtered relationships
+            const activeNodeIds = new Set();
+            filteredEdges.forEach(edge => {
+                activeNodeIds.add(edge.from);
+                activeNodeIds.add(edge.to);
+            });
+
+            // If filtering, only show nodes involved in filtered relationships
+            let filteredNodes = data.nodes;
+            if (currentFilter !== 'all' && filteredEdges.length > 0) {
+                filteredNodes = data.nodes.filter(node => activeNodeIds.has(node.id));
+            }
+
+            // Prepare nodes with shorter labels
+            const nodes = filteredNodes.map(node => {
+                const shortLabel = node.entities?.document_id || node.id.substring(0, 20);
+                return {
+                    id: node.id,
+                    label: shortLabel,
+                    title: `${shortLabel}\nType: ${node.type}\nFile: ${node.filename}`,
+                    color: {
+                        background: getNodeColor(node.type),
+                        border: getNodeBorderColor(node.type),
+                        highlight: {
+                            background: getNodeColor(node.type),
+                            border: '#000000'
+                        }
+                    },
+                    font: { size: 12, color: '#ffffff', bold: true },
+                    shape: 'box',
+                    margin: 15,
+                    widthConstraint: { maximum: 200 }
+                };
+            });
+
+            // Prepare edges with cleaner labels
+            const edges = filteredEdges.map(edge => ({
+                from: edge.from,
+                to: edge.to,
+                label: edge.type,
+                title: `${edge.type}\n${edge.evidence.substring(0, 100)}...\nConfidence: ${edge.confidence}%`,
+                color: {
+                    color: getEdgeColor(edge.category),
+                    highlight: '#000000'
+                },
+                arrows: {
+                    to: { enabled: true, scaleFactor: 0.5 }
+                },
+                font: { size: 8, align: 'top', background: 'white' },
+                smooth: {
+                    enabled: true,
+                    type: 'curvedCW',
+                    roundness: 0.2
+                }
+            }));
+
+            const graphData = { nodes, edges };
+
+            const options = {
+                physics: {
+                    enabled: true,
+                    barnesHut: {
+                        gravitationalConstant: -15000,
+                        springConstant: 0.02,
+                        springLength: 250,
+                        avoidOverlap: 0.5
+                    },
+                    stabilization: {
+                        enabled: true,
+                        iterations: 200
+                    }
+                },
+                layout: {
+                    improvedLayout: true,
+                    hierarchical: false
+                },
+                interaction: {
+                    hover: true,
+                    tooltipDelay: 100,
+                    navigationButtons: true,
+                    keyboard: true
+                }
+            };
+
+            network = new vis.Network(container, graphData, options);
+
+            // Disable physics after stabilization to stop movement
+            network.on('stabilizationIterationsDone', function() {
+                network.setOptions({ physics: false });
+            });
+
+            // Add click handler to show document details
+            network.on('click', function(params) {
+                if (params.nodes.length > 0) {
+                    const nodeId = params.nodes[0];
+                    const node = data.nodes.find(n => n.id === nodeId);
+                    if (node) {
+                        console.log('Selected node:', node);
+                    }
+                }
+            });
+        }
+
+        // Helper Functions
+        function getNodeColor(type) {
+            const colors = {
+                'MSA': '#3b82f6',
+                'SOW': '#10b981',
+                'Amendment': '#f59e0b',
+                'NDA': '#8b5cf6'
+            };
+            return colors[type] || '#6b7280';
+        }
+
+        function getNodeBorderColor(type) {
+            const colors = {
+                'MSA': '#1e40af',
+                'SOW': '#065f46',
+                'Amendment': '#b45309',
+                'NDA': '#5b21b6'
+            };
+            return colors[type] || '#374151';
+        }
+
+        function getEdgeColor(category) {
+            const colors = {
+                'explicit': '#ef4444',
+                'entity': '#3b82f6',
+                'temporal': '#f59e0b',
+                'financial': '#10b981',
+                'contextual': '#8b5cf6'
+            };
+            return colors[category] || '#6b7280';
+        }
+
+        function getRelationshipColor(type) {
+            const types = {
+                'GOVERNED_BY': 'border-red-500',
+                'AMENDS': 'border-orange-500',
+                'REFERENCES': 'border-blue-500',
+                'SHARED_ENTITY': 'border-purple-500',
+                'MODIFIES_FEE': 'border-green-500',
+                'EXTENDS_TIMELINE': 'border-yellow-500',
+                'ENABLED_BY': 'border-indigo-500',
+                'CONCURRENT': 'border-pink-500'
+            };
+            return types[type] || 'border-gray-500';
+        }
+
+        function getCategoryBadgeColor(category) {
+            const colors = {
+                'explicit': 'bg-red-100 text-red-800',
+                'entity': 'bg-blue-100 text-blue-800',
+                'temporal': 'bg-yellow-100 text-yellow-800',
+                'financial': 'bg-green-100 text-green-800',
+                'contextual': 'bg-purple-100 text-purple-800'
+            };
+            return colors[category] || 'bg-gray-100 text-gray-800';
+        }
+
+        function updateStatus(status) {
+            document.getElementById('status').textContent = status;
+        }
+    </script>
+</body>
+</html>
